@@ -162,6 +162,7 @@ searchOpt pprefs w = searchParser $ \opt -> do
   case optMatches disambiguate (optMain opt) w of
     Just matcher -> lift $ do
       lift continueContext
+      lift $ addSeenOptions (optionNames (optMain opt))
       fmap pure matcher
 
     Nothing -> mzero
@@ -241,7 +242,16 @@ runParserStep policy p arg args = do
     $ stepParser prefs policy arg p
 
 parseError :: MonadP m => String -> Parser x -> m a
-parseError arg = errorP . UnexpectedError arg . SomeParser
+parseError arg p =
+  case parseWord arg of
+    Just (OptWord optName _) -> do
+      seen <- wasSeenOption optName
+      if seen
+        then errorP . ErrorMsg $
+          "Option `" ++ showOption optName ++ "` cannot be specified more than once."
+        else errorP (UnexpectedError arg (SomeParser p))
+    Nothing ->
+      errorP (UnexpectedError arg (SomeParser p))
 
 runParserInfo :: MonadP m => ParserInfo a -> Args -> m a
 runParserInfo i = runParserFully (infoPolicy i) (infoParser i)

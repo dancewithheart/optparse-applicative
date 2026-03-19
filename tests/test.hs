@@ -1089,6 +1089,24 @@ prop_edit_transposition :: [Char] -> [Char] -> Char -> Char -> Property
 prop_edit_transposition as bs a b = a /= b ==>
   editDistance (as ++ [a,b] ++ bs) (as ++ [b,a] ++ bs) === 1
 
+prop_duplicate_option_message :: Property
+prop_duplicate_option_message = once $
+  let p :: Parser String
+      p =
+        strOption
+          ( long "request"
+         <> metavar "REQ"
+         <> help "Request value"
+          )
+
+      i = info p idm
+      result = run i ["--request", "foo", "--request", "bar"]
+
+  in assertError result $ \failure ->
+       let (msg, _) = renderFailure failure "test"
+       in counterexample msg $
+            "Option `--request` cannot be specified more than once."
+              `isInfixOf` msg
 ---
 
 return []

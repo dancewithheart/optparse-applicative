@@ -53,7 +53,10 @@ class (Alternative m, MonadPlus m) => MonadP m where
   errorP :: ParseError -> m a
   exitP :: ArgPolicy -> Parser b -> Maybe a -> m a
 
-newtype P a = P (ExceptT ParseError (StateT (IsCmdStart, [Context]) (Reader ParserPrefs)) a)
+  addSeenOptions :: [OptName] -> m ()
+  wasSeenOption :: OptName -> m Bool
+
+newtype P a = P (ExceptT ParseError (StateT (IsCmdStart, [Context], [OptName]) (Reader ParserPrefs)) a)
 
 instance Functor P where
   fmap f (P m) = P $ fmap f m
@@ -80,16 +83,23 @@ contextNames ns =
   in  reverse $ go <$> ns
 
 instance MonadP P where
-  enterContext name pinfo = P $ lift $ modify $ \(_, ctxs) -> (CmdStart, (Context name pinfo : ctxs))
+  enterContext name pinfo = P $ lift $ modify $ \(_, ctxs, seen) -> (CmdStart, (Context name pinfo : ctxs), seen)
   exitContext = P $ lift $ modify $ fmap (drop 1)
-  continueContext = P $ lift $ modify $ \(_, ctxs) -> (CmdCont, ctxs)
+  continueContext = P $ lift $ modify $ \(_, ctxs, seen) -> (CmdCont, ctxs, seen)
   getPrefs = P . lift . lift $ ask
 
   missingArgP e _ = errorP e
   errorP = P . throwE
   exitP _ p ma = P $ do
-    (isCmdStart, _) <- lift get
+    (isCmdStart, _, _) <- lift get
     maybe (throwE . MissingError isCmdStart . SomeParser $ p) return ma
+
+  addSeenOptions ns = P $ lift $ modify $ \(cmdStart, ctxs, seen) ->
+    (cmdStart, ctxs, ns ++ seen)
+
+  wasSeenOption n = P $ lift $ do
+    (_, _, seen) <- get
+    pure (n `elem` seen)
 
 
 
@@ -101,7 +111,7 @@ hoistEither = either errorP return
 
 runP :: P a -> ParserPrefs -> (Either ParseError a, [Context])
 runP (P p) = do
-  (e, (_, cs)) <- runReader . flip runStateT (CmdStart, []) . runExceptT $ p
+  (e, (_, cs, _)) <- runReader . flip runStateT (CmdStart, [], []) . runExceptT $ p
   return (e, cs)
 
 uncons :: [a] -> Maybe (a, [a])
@@ -167,6 +177,9 @@ instance MonadP Completion where
   missingArgP _ = Completion . lift . lift . ComplOption
   exitP a p _ = Completion . lift . lift $ ComplParser (SomeParser p) a
   errorP = Completion . throwE
+
+  addSeenOptions _ = pure ()
+  wasSeenOption _ = pure False
 
 runCompletion :: Completion r -> ParserPrefs -> Maybe (Either (SomeParser, ArgPolicy) Completer)
 runCompletion (Completion c) prefs = case runReaderT (runExceptT c) prefs of
